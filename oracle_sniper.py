@@ -128,6 +128,10 @@ OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
 RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
+# Pause between sizes within one attempt. Oracle rate-limits launch calls made
+# a few seconds apart, so a short gap meant every size after the first got a
+# 429 and was never actually tried.
+SHAPE_GAP = int(env("SHAPE_GAP_SECONDS", "30"))
 RUN_MINUTES = float(env("RUN_MINUTES", "25"))  # how long one run keeps trying
 
 SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
@@ -318,7 +322,7 @@ def run():
             except oci.exceptions.ServiceError as err:
                 if is_capacity_error(err):
                     log(f"#{attempt} {size}: out of capacity")
-                    time.sleep(3)
+                    time.sleep(SHAPE_GAP)
                     continue
                 if err.status == 429:
                     log(f"#{attempt} rate limited (429) - backing off")
