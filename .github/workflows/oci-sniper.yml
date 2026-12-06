@@ -13,7 +13,7 @@ on:
 
 permissions:
   contents: read
-  actions: write # lets the job disable this workflow after success
+  actions: write # lets the job disable this workflow after success and queue the next run
 
 concurrency:
   group: oci-sniper
@@ -67,3 +67,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
+
+      # GitHub's cron often never fires for this repo, so each run that ends
+      # cleanly without an instance starts the next one itself. GITHUB_TOKEN is
+      # allowed to trigger workflow_dispatch. The chain stops when an instance is
+      # obtained (workflow disabled above) or when a run fails.
+      - name: Queue the next run (no instance yet)
+        if: success() && steps.snipe.outputs.done != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run oci-sniper.yml --repo "${{ github.repository }}" --ref main
