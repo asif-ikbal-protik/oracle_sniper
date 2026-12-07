@@ -294,12 +294,16 @@ def run():
 
     deadline = time.time() + RUN_MINUTES * 60
     attempt = 0
+    limit_hits = 0  # consecutive limit errors, kept across rounds (one size per round)
+    turn = 0  # which size to ask for next; a 429 does not use up a size's turn
     while True:
         attempt += 1
         wait = RETRY_INTERVAL
-        limit_hits = 0
 
-        for ocpus, mem in SHAPE_CONFIGS:
+        # One launch call per round, rotating through the sizes. Oracle rate-limits
+        # launch calls per tenant, so two calls 30 s apart got a 429 on the second
+        # one almost every round. Evenly spaced single calls waste far fewer tries.
+        for ocpus, mem in [SHAPE_CONFIGS[turn % len(SHAPE_CONFIGS)]]:
             size = f"{ocpus:g} OCPU/{mem:g} GB" if IS_FLEX else "fixed size"
             details = oci.core.models.LaunchInstanceDetails(
                 compartment_id=COMPARTMENT,
@@ -322,16 +326,18 @@ def run():
             except oci.exceptions.ServiceError as err:
                 if is_capacity_error(err):
                     log(f"#{attempt} {size}: out of capacity")
-                    time.sleep(SHAPE_GAP)
+                    limit_hits = 0
+                    turn += 1
                     continue
                 if err.status == 429:
                     log(f"#{attempt} rate limited (429) - backing off")
-                    wait = RETRY_INTERVAL * 3
+                    wait = max(180, RETRY_INTERVAL * 2)
                     break
                 if err.code == "LimitExceeded" or "limit" in (err.message or "").lower():
                     # Quota partly used elsewhere? A smaller size may still fit.
                     log(f"#{attempt} {size}: service limit exceeded")
                     limit_hits += 1
+                    turn += 1
                     if limit_hits == len(SHAPE_CONFIGS):
                         send_email(
                             "OCI sniper stopped: limit exceeded",
@@ -371,7 +377,7 @@ def run():
             return
 
         if time.time() + wait > deadline:
-            log(f"No capacity this run ({attempt} attempt(s)). Next scheduled run will retry.")
+            log(f"No capacity this run ({attempt} attempt(s)). The next run will retry.")
             return
         time.sleep(wait)
 
